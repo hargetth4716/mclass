@@ -4,7 +4,7 @@ pipeline {
     environment {
         IMAGE_NAME = "spring-app"
         CONTAINER_NAME = "spring-app"
-        REMOTE_HOST = "172.31.44.23"
+        REMOTE_HOST = "13.238.100.63"
         REMOTE_USER = "ec2-user"
         SSH_CREDENTIAL_ID = "spring-server-ssh-key"
     }
@@ -34,8 +34,8 @@ pipeline {
             steps {
                 sshagent([env.SSH_CREDENTIAL_ID]) {
                     sh """
-                        scp -o StrictHostKeyChecking=no ${IMAGE_NAME}.tar ${REMOTE_USER}@${REMOTE_HOST}:/home/${REMOTE_USER}/
-                        ssh -o StrictHostKeyChecking=no ${REMOTE_USER}@${REMOTE_HOST} '
+                        scp -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null ${IMAGE_NAME}.tar ${REMOTE_USER}@${REMOTE_HOST}:/home/${REMOTE_USER}/
+                        ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null ${REMOTE_USER}@${REMOTE_HOST} '
                             docker load -i /home/${REMOTE_USER}/${IMAGE_NAME}.tar
                             docker stop ${CONTAINER_NAME} || true
                             docker rm ${CONTAINER_NAME} || true
@@ -50,17 +50,15 @@ pipeline {
         stage('Health Check') {
             steps {
                 sh """
-                    echo "헬스체크 시작: http://${REMOTE_HOST}:8081/members"
                     for i in \$(seq 1 40); do
-                        STATUS=\$(curl -s -o /dev/null -w '%{http_code}' http://${REMOTE_HOST}:8081/members || true)
-                        echo "[\${i}/40] HTTP 상태 코드: \${STATUS}"
-                        if [ "\${STATUS}" = "200" ]; then
-                            echo "헬스체크 성공!"
+                        if curl -sf --max-time 5 -o /dev/null http://${REMOTE_HOST}:8081/members; then
+                            echo "[OK] 애플리케이션 응답 확인 (\$i회차)"
                             exit 0
                         fi
+                        echo "[WAIT] 응답 대기 중 (\$i/40)"
                         sleep 3
                     done
-                    echo "헬스체크 실패: 120초 내에 정상 응답(200)을 받지 못했습니다."
+                    echo "[FAIL] 40회 확인하는 동안 정상 응답이 없습니다"
                     exit 1
                 """
             }
@@ -68,20 +66,13 @@ pipeline {
     }
 
     post {
-        success {
-            echo "배포 및 헬스체크가 정상적으로 완료되었습니다!"
-        }
         failure {
-            echo "파이프라인 또는 헬스체크에 실패했습니다. 운영 서버 컨테이너 로그를 확인합니다."
             sshagent([env.SSH_CREDENTIAL_ID]) {
-                sh """
-                    ssh -o StrictHostKeyChecking=no ${REMOTE_USER}@${REMOTE_HOST} 'docker logs --tail 50 ${CONTAINER_NAME} || true'
-                """
+                sh "ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null ${REMOTE_USER}@${REMOTE_HOST} \"docker ps -a --filter name=${CONTAINER_NAME}; docker logs --tail 50 ${CONTAINER_NAME}\" || true"
             }
         }
         always {
-            sh "rm -f ${IMAGE_NAME}.tar"
-            echo "파이프라인 실행 종료 (빌드 번호: #${env.BUILD_NUMBER})"
+            sh "rm -f ${IMAGE_NAME}.tar application-prod.properties"
         }
     }
 }
