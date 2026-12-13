@@ -18,8 +18,8 @@ pipeline {
 
         stage('Build JAR') {
             steps {
-                sh 'chmod +x gradlew'
-                sh './gradlew clean build -x test'
+                sh 'chmod +x mvnw'
+                sh './mvnw clean package -DskipTests'
             }
         }
 
